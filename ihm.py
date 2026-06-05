@@ -1,116 +1,253 @@
 import tkinter as tk
 import subprocess
+import threading
 import time
 
 import win32gui
 import win32con
 import win32process
-import win32api
 
 
 class EmbeddedApp:
-    def __init__(self, parent_frame, exe_path):
-        self.parent_frame = parent_frame
+
+    def __init__(self, container, exe_path):
+        self.container = container
         self.exe_path = exe_path
 
         self.process = None
-        self.embedded_hwnd = None
+        self.hwnd = None
 
-        self.launch_and_embed()
+        self.container.bind("<Configure>", self.resize)
 
-        self.parent_frame.bind("<Configure>", self.on_resize)
+        threading.Thread(
+            target=self.launch,
+            daemon=True
+        ).start()
 
-    def launch_and_embed(self):
-        # Lancement de l'application externe
-        self.process = subprocess.Popen(self.exe_path)
+    def launch(self):
+        try:
+            self.process = subprocess.Popen(self.exe_path)
 
-        pid = self.process.pid
+            pid = self.process.pid
 
-        # Attente de la création de la fenêtre
-        timeout = 20
+            hwnd = self.wait_for_main_window(pid)
+
+            if hwnd:
+                self.container.after(
+                    0,
+                    lambda: self.embed(hwnd)
+                )
+
+        except Exception as e:
+            print(f"Erreur lancement {self.exe_path}: {e}")
+
+    def wait_for_main_window(self, pid, timeout=30):
+
         start = time.time()
 
         while time.time() - start < timeout:
+
             hwnd = self.find_main_window(pid)
 
             if hwnd:
-                self.embed_window(hwnd)
-                return
+                return hwnd
 
-            time.sleep(0.2)
+            time.sleep(0.25)
 
-        raise RuntimeError("Fenêtre de l'application introuvable")
+        return None
 
     def find_main_window(self, pid):
-        result = []
 
-        def callback(hwnd, extra):
+        candidates = []
+
+        def callback(hwnd, _):
+
             if not win32gui.IsWindowVisible(hwnd):
                 return
 
-            _, window_pid = win32process.GetWindowThreadProcessId(hwnd)
+            if win32gui.GetParent(hwnd):
+                return
+
+            title = win32gui.GetWindowText(hwnd)
+
+            if not title.strip():
+                return
+
+            _, window_pid = (
+                win32process.GetWindowThreadProcessId(hwnd)
+            )
 
             if window_pid == pid:
-                result.append(hwnd)
+                candidates.append(hwnd)
 
         win32gui.EnumWindows(callback, None)
 
-        return result[0] if result else None
+        if not candidates:
+            return None
 
-    def embed_window(self, hwnd):
-        self.embedded_hwnd = hwnd
-
-        container_hwnd = self.parent_frame.winfo_id()
-
-        # Retire les bordures de la fenêtre externe
-        style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
-
-        style &= ~(
-            win32con.WS_CAPTION
-            | win32con.WS_THICKFRAME
-            | win32con.WS_MINIMIZEBOX
-            | win32con.WS_MAXIMIZEBOX
-            | win32con.WS_SYSMENU
+        candidates.sort(
+            key=lambda h: len(win32gui.GetWindowText(h)),
+            reverse=True
         )
+
+        return candidates[0]
+
+    def embed(self, hwnd):
+
+        if not win32gui.IsWindow(hwnd):
+            return
+
+        self.hwnd = hwnd
+
+        parent_hwnd = self.container.winfo_id()
+
+        style = win32gui.GetWindowLong(
+            hwnd,
+            win32con.GWL_STYLE
+        )
+
+        style &= ~win32con.WS_POPUP
+        style &= ~win32con.WS_CAPTION
+        style &= ~win32con.WS_THICKFRAME
+        style &= ~win32con.WS_MINIMIZEBOX
+        style &= ~win32con.WS_MAXIMIZEBOX
+        style &= ~win32con.WS_SYSMENU
 
         style |= win32con.WS_CHILD
 
-        win32gui.SetWindowLong(hwnd, win32con.GWL_STYLE, style)
+        win32gui.SetWindowLong(
+            hwnd,
+            win32con.GWL_STYLE,
+            style
+        )
 
-        # Réaffecte la fenêtre au Frame Tkinter
-        win32gui.SetParent(hwnd, container_hwnd)
+        win32gui.SetParent(
+            hwnd,
+            parent_hwnd
+        )
 
-        self.on_resize()
+        win32gui.SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            win32con.SWP_NOMOVE
+            | win32con.SWP_NOSIZE
+            | win32con.SWP_NOZORDER
+            | win32con.SWP_FRAMECHANGED
+        )
 
-        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+        win32gui.ShowWindow(
+            hwnd,
+            win32con.SW_SHOW
+        )
 
-    def on_resize(self, event=None):
-        if not self.embedded_hwnd:
+        self.resize()
+
+    def resize(self, event=None):
+
+        if not self.hwnd:
             return
 
-        width = self.parent_frame.winfo_width()
-        height = self.parent_frame.winfo_height()
+        if not win32gui.IsWindow(self.hwnd):
+            return
 
-        win32gui.MoveWindow(
-            self.embedded_hwnd,
-            0,
-            0,
-            width,
-            height,
-            True
+        width = self.container.winfo_width()
+        height = self.container.winfo_height()
+
+        if width <= 1 or height <= 1:
+            return
+
+        try:
+            win32gui.MoveWindow(
+                self.hwnd,
+                0,
+                0,
+                width,
+                height,
+                True
+            )
+        except:
+            pass
+
+    def terminate(self):
+
+        try:
+            if self.process and self.process.poll() is None:
+                self.process.terminate()
+        except:
+            pass
+
+
+def build_dashboard():
+
+    root = tk.Tk()
+
+    root.title("Dashboard Multi Applications")
+
+    root.geometry("1920x1080")
+
+    for row in range(2):
+        root.grid_rowconfigure(row, weight=1)
+
+    for col in range(2):
+        root.grid_columnconfigure(col, weight=1)
+
+    frames = []
+
+    for row in range(2):
+        for col in range(2):
+
+            frame = tk.Frame(
+                root,
+                bg="black",
+                bd=1,
+                relief="solid"
+            )
+
+            frame.grid(
+                row=row,
+                column=col,
+                sticky="nsew",
+                padx=2,
+                pady=2
+            )
+
+            frames.append(frame)
+
+    executables = [
+        r"C:\\Program Files (x86)\\VB\\Voicemeeter\\voicemeeter.exe",
+        r"C:\\Program Files (x86)\\AnyDesk\\AnyDesk.exe",
+        r"C:\\Program Files\\PuTTY\\putty.exe",
+        r"C:\\Program Files\\PuTTY\\putty.exe",
+    ]
+
+    apps = []
+
+    for frame, exe in zip(frames, executables):
+        apps.append(
+            EmbeddedApp(
+                frame,
+                exe
+            )
         )
+
+    def on_close():
+
+        for app in apps:
+            app.terminate()
+
+        root.destroy()
+
+    root.protocol(
+        "WM_DELETE_WINDOW",
+        on_close
+    )
+
+    root.mainloop()
 
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    root.title("Hôte Tkinter")
-
-    root.geometry("1200x900")
-
-    frame = tk.Frame(root, bg="black")
-    frame.pack(fill="both", expand=True)
-
-    # Exemple : Notepad
-    EmbeddedApp(frame, r"C:\\Program Files (x86)\\VB\\Voicemeeter\\voicemeeter.exe")
-
-    root.mainloop()
+    build_dashboard()
