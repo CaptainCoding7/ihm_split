@@ -10,38 +10,122 @@ import win32process
 
 class EmbeddedApp:
 
-    def __init__(self, container, exe_path):
-        self.container = container
+    VIRTUAL_WIDTH = 2000
+    VIRTUAL_HEIGHT = 1500
+
+    def __init__(self, parent, exe_path):
+
         self.exe_path = exe_path
 
         self.process = None
         self.hwnd = None
 
-        self.container.bind("<Configure>", self.resize)
+        self.offset_x = 0
+        self.offset_y = 0
+
+        # -----------------------------
+        # Structure :
+        #
+        # parent
+        #   ├─ viewport
+        #   ├─ scrollbar verticale
+        #   └─ scrollbar horizontale
+        # -----------------------------
+
+        self.viewport = tk.Frame(
+            parent,
+            bg="black"
+        )
+
+        self.viewport.grid(
+            row=0,
+            column=0,
+            sticky="nsew"
+        )
+
+        self.v_scroll = tk.Scrollbar(
+            parent,
+            orient="vertical",
+            command=self.on_vertical_scroll
+        )
+
+        self.v_scroll.grid(
+            row=0,
+            column=1,
+            sticky="ns"
+        )
+
+        self.h_scroll = tk.Scrollbar(
+            parent,
+            orient="horizontal",
+            command=self.on_horizontal_scroll
+        )
+
+        self.h_scroll.grid(
+            row=1,
+            column=0,
+            sticky="ew"
+        )
+
+        parent.grid_rowconfigure(
+            0,
+            weight=1
+        )
+
+        parent.grid_columnconfigure(
+            0,
+            weight=1
+        )
+
+        self.v_scroll.set(0.0, 0.25)
+        self.h_scroll.set(0.0, 0.25)
+
+        self.viewport.bind(
+            "<Configure>",
+            self.resize
+        )
 
         threading.Thread(
             target=self.launch,
             daemon=True
         ).start()
 
+    # --------------------------------------------------
+
     def launch(self):
+
         try:
-            self.process = subprocess.Popen(self.exe_path)
+
+            self.process = subprocess.Popen(
+                self.exe_path
+            )
 
             pid = self.process.pid
 
-            hwnd = self.wait_for_main_window(pid)
+            hwnd = self.wait_for_main_window(
+                pid
+            )
 
             if hwnd:
-                self.container.after(
+
+                self.viewport.after(
                     0,
                     lambda: self.embed(hwnd)
                 )
 
         except Exception as e:
-            print(f"Erreur lancement {self.exe_path}: {e}")
 
-    def wait_for_main_window(self, pid, timeout=30):
+            print(
+                f"Erreur lancement {self.exe_path} : {e}"
+            )
+
+    # --------------------------------------------------
+
+    def wait_for_main_window(
+        self,
+        pid,
+        timeout=30
+    ):
 
         start = time.time()
 
@@ -55,6 +139,8 @@ class EmbeddedApp:
             time.sleep(0.25)
 
         return None
+
+    # --------------------------------------------------
 
     def find_main_window(self, pid):
 
@@ -74,32 +160,30 @@ class EmbeddedApp:
                 return
 
             _, window_pid = (
-                win32process.GetWindowThreadProcessId(hwnd)
+                win32process
+                .GetWindowThreadProcessId(hwnd)
             )
 
             if window_pid == pid:
                 windows.append(hwnd)
 
-        win32gui.EnumWindows(callback, None)
+        win32gui.EnumWindows(
+            callback,
+            None
+        )
 
         if not windows:
             return None
 
-        windows.sort(
-            key=lambda h: len(win32gui.GetWindowText(h)),
-            reverse=True
-        )
-
         return windows[0]
+
+    # --------------------------------------------------
 
     def embed(self, hwnd):
 
-        if not win32gui.IsWindow(hwnd):
-            return
-
         self.hwnd = hwnd
 
-        parent_hwnd = self.container.winfo_id()
+        parent_hwnd = self.viewport.winfo_id()
 
         style = win32gui.GetWindowLong(
             hwnd,
@@ -146,6 +230,72 @@ class EmbeddedApp:
 
         self.resize()
 
+    # --------------------------------------------------
+
+    def on_horizontal_scroll(
+        self,
+        action,
+        value,
+        unit=None
+    ):
+
+        if action == "moveto":
+
+            self.offset_x = int(
+                float(value)
+                * self.VIRTUAL_WIDTH
+            )
+
+        elif action == "scroll":
+
+            self.offset_x += (
+                int(value) * 50
+            )
+
+        self.offset_x = max(
+            0,
+            min(
+                self.offset_x,
+                self.VIRTUAL_WIDTH
+            )
+        )
+
+        self.resize()
+
+    # --------------------------------------------------
+
+    def on_vertical_scroll(
+        self,
+        action,
+        value,
+        unit=None
+    ):
+
+        if action == "moveto":
+
+            self.offset_y = int(
+                float(value)
+                * self.VIRTUAL_HEIGHT
+            )
+
+        elif action == "scroll":
+
+            self.offset_y += (
+                int(value) * 50
+            )
+
+        self.offset_y = max(
+            0,
+            min(
+                self.offset_y,
+                self.VIRTUAL_HEIGHT
+            )
+        )
+
+        self.resize()
+
+    # --------------------------------------------------
+
     def resize(self, event=None):
 
         if not self.hwnd:
@@ -154,119 +304,129 @@ class EmbeddedApp:
         if not win32gui.IsWindow(self.hwnd):
             return
 
-        width = self.container.winfo_width()
-        height = self.container.winfo_height()
-
-        if width < 2 or height < 2:
-            return
-
         try:
+
             win32gui.MoveWindow(
                 self.hwnd,
-                0,
-                0,
-                width,
-                height,
+                -self.offset_x,
+                -self.offset_y,
+                self.VIRTUAL_WIDTH,
+                self.VIRTUAL_HEIGHT,
                 True
             )
+
         except Exception:
             pass
+
+    # --------------------------------------------------
 
     def terminate(self):
 
         try:
-            if self.process and self.process.poll() is None:
+
+            if (
+                self.process
+                and self.process.poll() is None
+            ):
                 self.process.terminate()
+
         except Exception:
             pass
 
 
-def build_dashboard():
+# ======================================================
+# Dashboard
+# ======================================================
 
-    root = tk.Tk()
-    root.title("Dashboard Multi Applications")
+root = tk.Tk()
 
-    # Taille automatique de l'écran
-    screen_width = root.winfo_screenwidth()
-    screen_height = root.winfo_screenheight()
+root.title(
+    "Dashboard Multi Applications"
+)
 
-    root.geometry(
-        f"{screen_width}x{screen_height}+0+0"
+screen_width = (
+    root.winfo_screenwidth()
+)
+
+screen_height = (
+    root.winfo_screenheight()
+)
+
+root.geometry(
+    f"{screen_width}x{screen_height}+0+0"
+)
+
+try:
+    root.state("zoomed")
+except Exception:
+    pass
+
+for row in range(2):
+    root.grid_rowconfigure(
+        row,
+        weight=1
     )
 
-    # Maximisé Windows
-    try:
-        root.state("zoomed")
-    except Exception:
-        pass
+for col in range(2):
+    root.grid_columnconfigure(
+        col,
+        weight=1
+    )
 
-    # Grille 2 x 2
-    for row in range(2):
-        root.grid_rowconfigure(
-            row,
-            weight=1
-        )
+frames = []
 
+for row in range(2):
     for col in range(2):
-        root.grid_columnconfigure(
-            col,
-            weight=1
+
+        frame = tk.Frame(
+            root,
+            bd=2,
+            relief="solid"
         )
 
-    frames = []
-
-    for row in range(2):
-        for col in range(2):
-
-            frame = tk.Frame(
-                root,
-                bg="black",
-                bd=1,
-                relief="solid"
-            )
-
-            frame.grid(
-                row=row,
-                column=col,
-                sticky="nsew",
-                padx=2,
-                pady=2
-            )
-
-            frames.append(frame)
-
-    executables = [
-        "C:\\Program Files (x86)\\VB\\Voicemeeter\\voicemeeter.exe",
-        "C:\\Program Files (x86)\\AnyDesk\\AnyDesk.exe",
-        "C:\\Program Files\\PuTTY\\putty.exe",
-        "C:\\Program Files\\PuTTY\\putty.exe",
-    ]
-
-    apps = []
-
-    for frame, exe in zip(frames, executables):
-
-        apps.append(
-            EmbeddedApp(
-                frame,
-                exe
-            )
+        frame.grid(
+            row=row,
+            column=col,
+            sticky="nsew",
+            padx=2,
+            pady=2
         )
 
-    def on_close():
+        frames.append(frame)
 
-        for app in apps:
-            app.terminate()
+executables = [
+    "C:\\Program Files (x86)\\VB\\Voicemeeter\\voicemeeter.exe",
+    "C:\\Program Files (x86)\\AnyDesk\\AnyDesk.exe",
+    "C:\\Program Files\\PuTTY\\putty.exe",
+    "C:\\Program Files\\PuTTY\\putty.exe"
+]
 
-        root.destroy()
+apps = []
 
-    root.protocol(
-        "WM_DELETE_WINDOW",
-        on_close
+for frame, exe in zip(
+    frames,
+    executables
+):
+
+    apps.append(
+        EmbeddedApp(
+            frame,
+            exe
+        )
     )
 
-    root.mainloop()
+
+def on_close():
+
+    for app in apps:
+        app.terminate()
+
+    root.destroy()
 
 
-if __name__ == "__main__":
-    build_dashboard()
+root.protocol(
+    "WM_DELETE_WINDOW",
+    on_close
+)
+
+root.mainloop()
