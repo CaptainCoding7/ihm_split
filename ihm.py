@@ -10,8 +10,8 @@ import win32process
 
 class EmbeddedApp:
 
-    VIRTUAL_WIDTH = 2000
-    VIRTUAL_HEIGHT = 1500
+    DEFAULT_VIRTUAL_WIDTH = 2000
+    DEFAULT_VIRTUAL_HEIGHT = 1500
 
     def __init__(self, parent, exe_path):
 
@@ -23,14 +23,18 @@ class EmbeddedApp:
         self.offset_x = 0
         self.offset_y = 0
 
-        # -----------------------------
-        # Structure :
-        #
-        # parent
-        #   ├─ viewport
-        #   ├─ scrollbar verticale
-        #   └─ scrollbar horizontale
-        # -----------------------------
+        self.native_width = None
+        self.native_height = None
+
+        self.virtual_width = self.DEFAULT_VIRTUAL_WIDTH
+        self.virtual_height = self.DEFAULT_VIRTUAL_HEIGHT
+
+        # -------------------------
+        # Layout interne
+        # -------------------------
+
+        parent.grid_rowconfigure(0, weight=1)
+        parent.grid_columnconfigure(0, weight=1)
 
         self.viewport = tk.Frame(
             parent,
@@ -67,19 +71,6 @@ class EmbeddedApp:
             sticky="ew"
         )
 
-        parent.grid_rowconfigure(
-            0,
-            weight=1
-        )
-
-        parent.grid_columnconfigure(
-            0,
-            weight=1
-        )
-
-        self.v_scroll.set(0.0, 0.25)
-        self.h_scroll.set(0.0, 0.25)
-
         self.viewport.bind(
             "<Configure>",
             self.resize
@@ -90,7 +81,7 @@ class EmbeddedApp:
             daemon=True
         ).start()
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
 
     def launch(self):
 
@@ -102,9 +93,7 @@ class EmbeddedApp:
 
             pid = self.process.pid
 
-            hwnd = self.wait_for_main_window(
-                pid
-            )
+            hwnd = self.wait_for_main_window(pid)
 
             if hwnd:
 
@@ -116,10 +105,10 @@ class EmbeddedApp:
         except Exception as e:
 
             print(
-                f"Erreur lancement {self.exe_path} : {e}"
+                f"Erreur lancement {self.exe_path}: {e}"
             )
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
 
     def wait_for_main_window(
         self,
@@ -140,7 +129,7 @@ class EmbeddedApp:
 
         return None
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
 
     def find_main_window(self, pid):
 
@@ -177,13 +166,29 @@ class EmbeddedApp:
 
         return windows[0]
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
 
     def embed(self, hwnd):
 
         self.hwnd = hwnd
 
-        parent_hwnd = self.viewport.winfo_id()
+        try:
+            left, top, right, bottom = (
+                win32gui.GetWindowRect(hwnd)
+            )
+
+            self.native_width = right - left
+            self.native_height = bottom - top
+
+            self.virtual_width = self.native_width
+            self.virtual_height = self.native_height
+
+        except Exception:
+            pass
+
+        parent_hwnd = (
+            self.viewport.winfo_id()
+        )
 
         style = win32gui.GetWindowLong(
             hwnd,
@@ -228,9 +233,69 @@ class EmbeddedApp:
             win32con.SW_SHOW
         )
 
+        self.update_scrollbars()
+
         self.resize()
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
+
+    def update_scrollbars(self):
+
+        viewport_w = max(
+            self.viewport.winfo_width(),
+            1
+        )
+
+        viewport_h = max(
+            self.viewport.winfo_height(),
+            1
+        )
+
+        app_w = self.virtual_width
+        app_h = self.virtual_height
+
+        if viewport_w >= app_w:
+            self.h_scroll.grid_remove()
+        else:
+            self.h_scroll.grid(
+                row=1,
+                column=0,
+                sticky="ew"
+            )
+
+        if viewport_h >= app_h:
+            self.v_scroll.grid_remove()
+        else:
+            self.v_scroll.grid(
+                row=0,
+                column=1,
+                sticky="ns"
+            )
+
+        h_ratio = min(
+            viewport_w / app_w,
+            1.0
+        )
+
+        v_ratio = min(
+            viewport_h / app_h,
+            1.0
+        )
+
+        start_x = self.offset_x / max(app_w, 1)
+        start_y = self.offset_y / max(app_h, 1)
+
+        self.h_scroll.set(
+            start_x,
+            min(start_x + h_ratio, 1.0)
+        )
+
+        self.v_scroll.set(
+            start_y,
+            min(start_y + v_ratio, 1.0)
+        )
+
+    # ----------------------------------------------------
 
     def on_horizontal_scroll(
         self,
@@ -241,9 +306,14 @@ class EmbeddedApp:
 
         if action == "moveto":
 
+            max_x = max(
+                self.virtual_width
+                - self.viewport.winfo_width(),
+                0
+            )
+
             self.offset_x = int(
-                float(value)
-                * self.VIRTUAL_WIDTH
+                float(value) * max_x
             )
 
         elif action == "scroll":
@@ -252,17 +322,9 @@ class EmbeddedApp:
                 int(value) * 50
             )
 
-        self.offset_x = max(
-            0,
-            min(
-                self.offset_x,
-                self.VIRTUAL_WIDTH
-            )
-        )
-
         self.resize()
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
 
     def on_vertical_scroll(
         self,
@@ -273,9 +335,14 @@ class EmbeddedApp:
 
         if action == "moveto":
 
+            max_y = max(
+                self.virtual_height
+                - self.viewport.winfo_height(),
+                0
+            )
+
             self.offset_y = int(
-                float(value)
-                * self.VIRTUAL_HEIGHT
+                float(value) * max_y
             )
 
         elif action == "scroll":
@@ -284,17 +351,9 @@ class EmbeddedApp:
                 int(value) * 50
             )
 
-        self.offset_y = max(
-            0,
-            min(
-                self.offset_y,
-                self.VIRTUAL_HEIGHT
-            )
-        )
-
         self.resize()
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
 
     def resize(self, event=None):
 
@@ -304,21 +363,72 @@ class EmbeddedApp:
         if not win32gui.IsWindow(self.hwnd):
             return
 
+        viewport_w = self.viewport.winfo_width()
+        viewport_h = self.viewport.winfo_height()
+
+        app_w = self.virtual_width
+        app_h = self.virtual_height
+
+        max_x = max(
+            app_w - viewport_w,
+            0
+        )
+
+        max_y = max(
+            app_h - viewport_h,
+            0
+        )
+
+        self.offset_x = max(
+            0,
+            min(
+                self.offset_x,
+                max_x
+            )
+        )
+
+        self.offset_y = max(
+            0,
+            min(
+                self.offset_y,
+                max_y
+            )
+        )
+
+        pos_x = -self.offset_x
+        pos_y = -self.offset_y
+
+        # centrage horizontal
+        if viewport_w > app_w:
+
+            pos_x = (
+                viewport_w - app_w
+            ) // 2
+
+        # centrage vertical
+        if viewport_h > app_h:
+
+            pos_y = (
+                viewport_h - app_h
+            ) // 2
+
         try:
 
             win32gui.MoveWindow(
                 self.hwnd,
-                -self.offset_x,
-                -self.offset_y,
-                self.VIRTUAL_WIDTH,
-                self.VIRTUAL_HEIGHT,
+                pos_x,
+                pos_y,
+                app_w,
+                app_h,
                 True
             )
+
+            self.update_scrollbars()
 
         except Exception:
             pass
 
-    # --------------------------------------------------
+    # ----------------------------------------------------
 
     def terminate(self):
 
@@ -335,7 +445,7 @@ class EmbeddedApp:
 
 
 # ======================================================
-# Dashboard
+# Fenêtre principale
 # ======================================================
 
 root = tk.Tk()
@@ -344,13 +454,8 @@ root.title(
     "Dashboard Multi Applications"
 )
 
-screen_width = (
-    root.winfo_screenwidth()
-)
-
-screen_height = (
-    root.winfo_screenheight()
-)
+screen_width = root.winfo_screenwidth()
+screen_height = root.winfo_screenheight()
 
 root.geometry(
     f"{screen_width}x{screen_height}+0+0"
@@ -361,38 +466,159 @@ try:
 except Exception:
     pass
 
-for row in range(2):
-    root.grid_rowconfigure(
-        row,
-        weight=1
-    )
 
-for col in range(2):
-    root.grid_columnconfigure(
-        col,
-        weight=1
-    )
+# ======================================================
+# PANED WINDOWS
+# ======================================================
 
-frames = []
+main_paned = tk.PanedWindow(
+    root,
+    orient=tk.HORIZONTAL,
+    sashwidth=12,
+    sashrelief=tk.RAISED,
+    showhandle=True,
+    opaqueresize=True
+)
 
-for row in range(2):
-    for col in range(2):
+main_paned.pack(
+    fill="both",
+    expand=True
+)
 
-        frame = tk.Frame(
-            root,
-            bd=2,
-            relief="solid"
+left_paned = tk.PanedWindow(
+    main_paned,
+    orient=tk.VERTICAL,
+    sashwidth=12,
+    sashrelief=tk.RAISED,
+    showhandle=True,
+    opaqueresize=True
+)
+
+right_paned = tk.PanedWindow(
+    main_paned,
+    orient=tk.VERTICAL,
+    sashwidth=12,
+    sashrelief=tk.RAISED,
+    showhandle=True,
+    opaqueresize=True
+)
+
+main_paned.add(
+    left_paned,
+    minsize=200
+)
+
+main_paned.add(
+    right_paned,
+    minsize=200
+)
+
+
+# ======================================================
+# FRAMES
+# ======================================================
+
+frame1 = tk.Frame(
+    left_paned,
+    width=800,
+    height=500,
+    bd=1,
+    relief="solid"
+)
+
+frame2 = tk.Frame(
+    left_paned,
+    width=800,
+    height=500,
+    bd=1,
+    relief="solid"
+)
+
+frame3 = tk.Frame(
+    right_paned,
+    width=800,
+    height=500,
+    bd=1,
+    relief="solid"
+)
+
+frame4 = tk.Frame(
+    right_paned,
+    width=800,
+    height=500,
+    bd=1,
+    relief="solid"
+)
+
+left_paned.add(
+    frame1,
+    minsize=100
+)
+
+left_paned.add(
+    frame2,
+    minsize=100
+)
+
+right_paned.add(
+    frame3,
+    minsize=100
+)
+
+right_paned.add(
+    frame4,
+    minsize=100
+)
+
+frames = [
+    frame1,
+    frame2,
+    frame3,
+    frame4
+]
+
+
+# ======================================================
+# LAYOUT 50/50
+# ======================================================
+
+def init_layout():
+
+    root.update_idletasks()
+
+    total_width = root.winfo_width()
+    total_height = root.winfo_height()
+
+    try:
+
+        main_paned.sash_place(
+            0,
+            total_width // 2,
+            0
         )
 
-        frame.grid(
-            row=row,
-            column=col,
-            sticky="nsew",
-            padx=2,
-            pady=2
+        left_paned.sash_place(
+            0,
+            0,
+            total_height // 2
         )
 
-        frames.append(frame)
+        right_paned.sash_place(
+            0,
+            0,
+            total_height // 2
+        )
+
+    except Exception as e:
+
+        print(
+            f"Erreur layout : {e}"
+        )
+
+
+# ======================================================
+# APPLICATIONS
+# ======================================================
 
 executables = [
     "C:\\Program Files (x86)\\VB\\Voicemeeter\\voicemeeter.exe",
@@ -403,23 +629,49 @@ executables = [
 
 apps = []
 
-for frame, exe in zip(
-    frames,
-    executables
-):
 
-    apps.append(
-        EmbeddedApp(
-            frame,
-            exe
+def launch_apps():
+
+    for frame, exe in zip(
+        frames,
+        executables
+    ):
+
+        apps.append(
+            EmbeddedApp(
+                frame,
+                exe
+            )
         )
-    )
 
+
+# ======================================================
+# INITIALISATION
+# ======================================================
+
+root.after(
+    100,
+    init_layout
+)
+
+root.after(
+    500,
+    launch_apps
+)
+
+
+# ======================================================
+# FERMETURE
+# ======================================================
 
 def on_close():
 
     for app in apps:
-        app.terminate()
+
+        try:
+            app.terminate()
+        except:
+            pass
 
     root.destroy()
 
