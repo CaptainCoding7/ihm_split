@@ -58,7 +58,7 @@ class EmbeddedApp:
 
     def find_main_window(self, pid):
 
-        candidates = []
+        windows = []
 
         def callback(hwnd, _):
 
@@ -78,19 +78,19 @@ class EmbeddedApp:
             )
 
             if window_pid == pid:
-                candidates.append(hwnd)
+                windows.append(hwnd)
 
         win32gui.EnumWindows(callback, None)
 
-        if not candidates:
+        if not windows:
             return None
 
-        candidates.sort(
+        windows.sort(
             key=lambda h: len(win32gui.GetWindowText(h)),
             reverse=True
         )
 
-        return candidates[0]
+        return windows[0]
 
     def embed(self, hwnd):
 
@@ -157,7 +157,7 @@ class EmbeddedApp:
         width = self.container.winfo_width()
         height = self.container.winfo_height()
 
-        if width <= 1 or height <= 1:
+        if width < 2 or height < 2:
             return
 
         try:
@@ -169,7 +169,7 @@ class EmbeddedApp:
                 height,
                 True
             )
-        except:
+        except Exception:
             pass
 
     def terminate(self):
@@ -177,23 +177,41 @@ class EmbeddedApp:
         try:
             if self.process and self.process.poll() is None:
                 self.process.terminate()
-        except:
+        except Exception:
             pass
 
 
 def build_dashboard():
 
     root = tk.Tk()
-
     root.title("Dashboard Multi Applications")
 
-    root.geometry("1920x1080")
+    # Taille automatique de l'écran
+    screen_width = root.winfo_screenwidth()
+    screen_height = root.winfo_screenheight()
 
+    root.geometry(
+        f"{screen_width}x{screen_height}+0+0"
+    )
+
+    # Maximisé Windows
+    try:
+        root.state("zoomed")
+    except Exception:
+        pass
+
+    # Grille 2 x 2
     for row in range(2):
-        root.grid_rowconfigure(row, weight=1)
+        root.grid_rowconfigure(
+            row,
+            weight=1
+        )
 
     for col in range(2):
-        root.grid_columnconfigure(col, weight=1)
+        root.grid_columnconfigure(
+            col,
+            weight=1
+        )
 
     frames = []
 
@@ -218,15 +236,16 @@ def build_dashboard():
             frames.append(frame)
 
     executables = [
-        r"C:\\Program Files (x86)\\VB\\Voicemeeter\\voicemeeter.exe",
-        r"C:\\Program Files (x86)\\AnyDesk\\AnyDesk.exe",
-        r"C:\\Program Files\\PuTTY\\putty.exe",
-        r"C:\\Program Files\\PuTTY\\putty.exe",
+        "C:\\Program Files (x86)\\VB\\Voicemeeter\\voicemeeter.exe",
+        "C:\\Program Files (x86)\\AnyDesk\\AnyDesk.exe",
+        "C:\\Program Files\\PuTTY\\putty.exe",
+        "C:\\Program Files\\PuTTY\\putty.exe",
     ]
 
     apps = []
 
     for frame, exe in zip(frames, executables):
+
         apps.append(
             EmbeddedApp(
                 frame,
